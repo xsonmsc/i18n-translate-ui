@@ -8,6 +8,7 @@ import {
 import { distance } from "fastest-levenshtein";
 import { flatten, unflatten } from "flat";
 import { isValidLanguageCode, printExecutionTime, printInfo } from "./utils";
+import { setDone, setError, startJob } from "./progress";
 import ChatFactory from "./chats/chat_factory";
 import GenerateTranslationJSON from "./generate_json/generate";
 import PromptMode from "./enums/prompt_mode";
@@ -59,6 +60,7 @@ function replaceNewlinesWithPlaceholder(
 ): void {
     for (const key in flatInput) {
         if (Object.prototype.hasOwnProperty.call(flatInput, key)) {
+            if (typeof flatInput[key] !== "string") continue;
             flatInput[key] = flatInput[key].replaceAll(
                 "\n",
                 `${templatedStringPrefix}NEWLINE${templatedStringSuffix}`,
@@ -74,6 +76,7 @@ function replacePlaceholderWithNewLines(
 ): void {
     for (const key in sortedOutput) {
         if (Object.prototype.hasOwnProperty.call(sortedOutput, key)) {
+            if (typeof sortedOutput[key] !== "string") continue;
             sortedOutput[key] = sortedOutput[key].replaceAll(
                 `${templatedStringPrefix}NEWLINE${templatedStringSuffix}`,
                 "\n",
@@ -225,13 +228,21 @@ export async function translate(options: TranslateOptions): Promise<Object> {
     let flatInput = flatten(options.inputJSON, {
         delimiter: FLATTEN_DELIMITER,
     }) as {
-        [key: string]: string;
+        [key: string]: any;
     };
+
+    const nonStringValues: Record<string, any> = {};
+    for (const [k, v] of Object.entries(flatInput)) {
+        if (typeof v !== "string") {
+            nonStringValues[k] = v;
+            delete flatInput[k];
+        }
+    }
 
     replaceNewlinesWithPlaceholder(
         options.templatedStringPrefix as string,
         options.templatedStringSuffix as string,
-        flatInput,
+        flatInput as { [key: string]: string },
     );
 
     const canonicalToDupes: Record<string, string[]> = {};
@@ -263,12 +274,20 @@ export async function translate(options: TranslateOptions): Promise<Object> {
 
     const translationStats = startTranslationStats();
 
-    const output = await getTranslation(
-        flatInput,
-        options,
-        chats,
-        translationStats,
-    );
+    startJob(Object.keys(flatInput).length);
+
+    let output: { [key: string]: string };
+    try {
+        output = await getTranslation(
+            flatInput as { [key: string]: string },
+            options,
+            chats,
+            translationStats,
+        );
+    } catch (err: any) {
+        setError(err?.message || "Translation failed");
+        throw err;
+    }
 
     for (const [canonical, dupes] of Object.entries(canonicalToDupes)) {
         const translated = output[canonical];
@@ -277,15 +296,19 @@ export async function translate(options: TranslateOptions): Promise<Object> {
         }
     }
 
-    const sortedOutput: Record<string, string> = {};
+    const sortedOutput: Record<string, any> = {};
     for (const key of Object.keys(output).sort()) {
         sortedOutput[key] = output[key];
+    }
+
+    for (const [k, v] of Object.entries(nonStringValues)) {
+        sortedOutput[k] = v;
     }
 
     replacePlaceholderWithNewLines(
         options.templatedStringPrefix as string,
         options.templatedStringSuffix as string,
-        sortedOutput,
+        sortedOutput as { [key: string]: string },
     );
 
     const unflattenedOutput = unflatten(sortedOutput, {
@@ -299,6 +322,7 @@ export async function translate(options: TranslateOptions): Promise<Object> {
         );
     }
 
+    setDone();
     return unflattenedOutput as Object;
 }
 

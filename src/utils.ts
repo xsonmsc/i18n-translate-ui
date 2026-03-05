@@ -2,6 +2,7 @@ import ISO6391 from "iso-639-1";
 import ansiColors from "ansi-colors";
 import fs from "fs";
 import path from "path";
+import { setPhase, setTiming } from "./progress";
 
 /**
  * @param delayDuration - time (in ms) to delay
@@ -194,6 +195,12 @@ export function printExecutionTime(startTime: number, prefix?: string): void {
     const roundedSeconds = Math.round((endTime - startTime) / 1000);
 
     printInfo(`${prefix}${roundedSeconds} seconds\n`);
+
+    if (prefix?.toLowerCase().includes("translation")) {
+        setTiming("translation", roundedSeconds);
+    } else if (prefix?.toLowerCase().includes("verification")) {
+        setTiming("verification", roundedSeconds);
+    }
 }
 
 /**
@@ -214,7 +221,16 @@ export function printProgress(
         1000,
     );
 
-    const percentage = ((processedItems / totalItems) * 100).toFixed(0);
+    const percentage =
+        totalItems === 0 ? 0 : ((processedItems / totalItems) * 100).toFixed(0);
+
+    setPhase(
+        title,
+        Number(percentage),
+        Number.isFinite(roundedEstimatedTimeLeftSeconds)
+            ? roundedEstimatedTimeLeftSeconds
+            : null,
+    );
 
     process.stdout.write(
         `\r${ansiColors.blueBright(title)} | ${ansiColors.greenBright(`Completed ${percentage}%`)} | ${ansiColors.yellowBright(`ETA: ${roundedEstimatedTimeLeftSeconds}s`)}`,
